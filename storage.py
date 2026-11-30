@@ -93,8 +93,7 @@ def rescue_log_add(kind, tid, msg, **kw):
         items.append(entry)
         items = items[-300:]
         os.makedirs(WORK, exist_ok=True)
-        with open(RESCUE_LOG, 'w', encoding='utf-8') as f:
-            json.dump(items, f, ensure_ascii=False, indent=1)
+        atomic_write_json(RESCUE_LOG, items)
     except Exception:
         traceback.print_exc()
 
@@ -163,8 +162,7 @@ def issue_add(pname, unit, category, note, **kw):
         items.append(entry)
         items = items[-500:]
         os.makedirs(WORK, exist_ok=True)
-        with open(ISSUE_LOG, 'w', encoding='utf-8') as f:
-            json.dump(items, f, ensure_ascii=False, indent=1)
+        atomic_write_json(ISSUE_LOG, items)
     except Exception:
         traceback.print_exc()
 

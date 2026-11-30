@@ -31,6 +31,10 @@ def _up_reply(code, body, ctype=None):
 
 
 def _up_reply_err(code, msg):
+    try:
+        msg = re.sub(r"[A-Za-z]:\\[^\s'\"]*", '.', str(msg))
+    except Exception:
+        pass
     return (code, {'ok': False, 'error': msg})
 
 
@@ -118,8 +122,7 @@ def upload_tender(req_path, read_body):
                            for i, tb in enumerate(tables)]
     else:
         out.setdefault('表格数', 0)
-    with open(fp + '.json', 'w', encoding='utf-8') as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
+    _S.atomic_write_json(fp + '.json', out)
     return _up_reply(200, {'ok': True, '结果': out})
 
 
@@ -177,6 +180,5 @@ def upload_bid(req_path, read_body):
         raise
     out = {'文件': name, '项目': pname, '投标单位': bidder, '格式': kind,
            '大小': len(raw), '保存路径': _S._rel(fp), '已抽取': False}
-    with open(fp + '.json', 'w', encoding='utf-8') as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
+    _S.atomic_write_json(fp + '.json', out)
     return _up_reply(200, {'ok': True, '结果': out})

@@ -30,6 +30,10 @@ def _rg_reply(code, body, ctype=None):
 
 
 def _rg_reply_err(code, msg):
+    try:
+        msg = re.sub(r"[A-Za-z]:\\[^\s'\"]*", '.', str(msg))
+    except Exception:
+        pass
     return (code, {'ok': False, 'error': msg})
 
 

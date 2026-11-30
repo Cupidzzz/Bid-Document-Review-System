@@ -14,6 +14,7 @@ import glob
 import hashlib
 import io
 import json
+import re
 import os
 import project_guard
 import shutil
@@ -35,6 +36,10 @@ def _ex_reply(code, body, ctype=None):
 
 
 def _ex_reply_err(code, msg):
+    try:
+        msg = re.sub(r"[A-Za-z]:\\[^\s'\"]*", '.', str(msg))
+    except Exception:
+        pass
     return (code, {'ok': False, 'error': msg})
 
 
@@ -142,8 +147,7 @@ def expert_reset(params):
     for qf, t in project_guard.active_tasks(pname, _pid, kinds=('专家打分解析',)):
         t['状态'] = '已取消'
         t['完成时间'] = _S.now()
-        with open(qf, 'w', encoding='utf-8') as fh:
-            json.dump(t, fh, ensure_ascii=False, indent=1)
+        _S.atomic_write_json(qf, t)
         cancelled.append(t.get('id'))
     return _ex_reply(200, {'ok': True, '项目': pname,
                             '已清除': removed, '已取消任务': cancelled})
@@ -174,9 +178,7 @@ def expert_submit(params):
             '错误': None}
     project_guard.stamp_task(task, pd)   # 项目守卫：记项目ID
     os.makedirs(_S.QUEUE, exist_ok=True)
-    with open(_S.task_path(tid), 'w',
-              encoding='utf-8') as fh:
-        json.dump(task, fh, ensure_ascii=False, indent=1)
+    _S.atomic_write_json(_S.task_path(tid), task)
     woke, winfo = False, None
     try:
         import wake as wake_mod

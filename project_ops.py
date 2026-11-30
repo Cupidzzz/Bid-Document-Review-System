@@ -34,6 +34,10 @@ def _po_reply(code, body):
 
 
 def _po_reply_err(code, msg):
+    try:
+        msg = re.sub(r"[A-Za-z]:\\[^\s'\"]*", '.', str(msg))
+    except Exception:
+        pass
     return (code, {'ok': False, 'error': msg})
 
 
@@ -61,8 +65,7 @@ def project_archive(params):
     info['归档时间'] = now_s
     info['归档备注'] = note
     info['归档清单'] = '归档清单.json'
-    with open(os.path.join(pd, '项目信息.json'), 'w', encoding='utf-8') as f:
-        json.dump(info, f, ensure_ascii=False, indent=1)
+    _S.atomic_write_json(os.path.join(pd, '项目信息.json'), info)
 
     files = []
     for name in ('复核结果汇总.md', '复核结果汇总.docx', '复核结果汇总.pdf'):
@@ -85,8 +88,7 @@ def project_archive(params):
                '得分': data['得分'], '未决项': data['未决项'],
                '任务': facts['任务'], '交付文件': files}
     ap = os.path.join(pd, '归档清单.json')
-    with open(ap, 'w', encoding='utf-8') as f:
-        json.dump(archive, f, ensure_ascii=False, indent=1)
+    _S.atomic_write_json(ap, archive)
 
     md = ['# 归档清单', '',
           '- 项目：%s' % pname,
@@ -144,8 +146,7 @@ def project_archive(params):
     if _recheck:
         archive['口径需复查'] = _recheck
         try:
-            with open(ap, 'w', encoding='utf-8') as f:
-                json.dump(archive, f, ensure_ascii=False, indent=1)
+            _S.atomic_write_json(ap, archive)
         except Exception:
             traceback.print_exc()
 
@@ -258,8 +259,7 @@ def project_reset(params):
         for qf, t in _S.project_guard.active_tasks(pname, _pid):
             t['状态'] = '已取消'
             t['完成时间'] = _S.now()
-            with open(qf, 'w', encoding='utf-8') as fh:
-                json.dump(t, fh, ensure_ascii=False, indent=1)
+            _S.atomic_write_json(qf, t)
             cancelled.append(t.get('id'))
         removed['队列任务'] = '取消 %d 个未完成任务' % len(cancelled)
 
@@ -275,8 +275,7 @@ def project_reset(params):
                 for k in ('归档时间', '归档备注', '归档清单'):
                     pj.pop(k, None)
                 _S.backup_once(ip)
-                with open(ip, 'w', encoding='utf-8') as fh:
-                    json.dump(pj, fh, ensure_ascii=False, indent=1)
+                _S.atomic_write_json(ip, pj)
                 state_note = '项目状态已由「已归档」恢复为「进行中」'
         except Exception:
             traceback.print_exc()
@@ -539,8 +538,7 @@ def save_project(read_body):
             # 项目守卫（2026-11-27）：固定项目ID，改名不变；任务按它归属项目
             _S.project_guard.PID_KEY: (old.get(_S.project_guard.PID_KEY)
                                        or _S.project_guard.new_project_id())}
-    with open(fp, 'w', encoding='utf-8') as f:
-        json.dump(info, f, ensure_ascii=False, indent=1)
+    _S.atomic_write_json(fp, info)
     return _po_reply(200, {'ok': True, '项目名称': name, '项目编号': no,
                             '目录': pdir, '子目录': subs,
                             '本次新建': created, '文件': fp})
@@ -630,8 +628,7 @@ def delete_project(req_path):
     for qf, t in _S.project_guard.active_tasks(name, _pid):
         t['状态'] = '已取消'
         t['完成时间'] = _S.now()
-        with open(qf, 'w', encoding='utf-8') as fh:
-            json.dump(t, fh, ensure_ascii=False, indent=1)
+        _S.atomic_write_json(qf, t)
         cancelled.append(t.get('id'))
 
     # 整体移入回收站
@@ -674,8 +671,7 @@ def project_reopen(params):
     info['状态'] = '进行中'
     info['解档时间'] = _S.now()
     info['解档原因'] = why
-    with open(fp, 'w', encoding='utf-8') as f:
-        json.dump(info, f, ensure_ascii=False, indent=1)
+    _S.atomic_write_json(fp, info)
     # 解档后取消"项目已结项"标记，否则唤醒会一直回落默认会话
     try:
         import wake as _wake

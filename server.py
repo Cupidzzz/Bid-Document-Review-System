@@ -1548,10 +1548,8 @@ def load_rules():
 
 def save_rules(d):
     d['更新时间'] = now()
-    tmp = RULES + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(d, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, RULES)
+    # P2-2：固定名 tmp 会并发踩踏，改用 atomic_write_json（pid 临时文件 + fsync + os.replace）
+    atomic_write_json(RULES, d)
     return d
 
 
@@ -2009,6 +2007,11 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _err(self, code, msg):
+        # P2-1：错误消息里的绝对路径脱敏为相对占位
+        try:
+            msg = re.sub(r'[A-Za-z]:\\[^\s\'"]*', '.', str(msg))
+        except Exception:
+            pass
         return self._send(code, {'ok': False, 'error': msg})
 
 

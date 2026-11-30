@@ -10,13 +10,14 @@ server.H._archive / _finalize 保留为薄包装：调用本模块后 self._send
 `import server` 会得到第二份模块，故不在此 import server）。
 """
 import json
+import re
 import os
 import traceback
 
 from validation import as_text, check_pending_reason, total_consistency_errors
 from summary import pair_group, weighted_detail
 
-_FROM_SERVER = ['_und_seq', 'load_project_rules', 'now', 'project_dir_for', 'walk_files', 'QUEUE', 'rules_fingerprint', 'verify_result_evidence']
+_FROM_SERVER = ['_und_seq', 'load_project_rules', 'now', 'project_dir_for', 'walk_files', 'QUEUE', 'rules_fingerprint', 'verify_result_evidence', 'atomic_write_json']
 _BOUND = [False]
 
 
@@ -33,6 +34,10 @@ def _archive_reply(code, body):
 
 
 def _archive_reply_err(code, msg):
+    try:
+        msg = re.sub(r"[A-Za-z]:\\[^\s'\"]*", '.', str(msg))
+    except Exception:
+        pass
     return (code, {'ok': False, 'error': msg})
 
 
@@ -609,11 +614,7 @@ def finalize(params):
         d['折算'] = _wdet
         d['折算得分'] = _wtot_s
         d['折算满分'] = _wtot_f
-        try:
-            with open(os.path.join(rd, target), 'w', encoding='utf-8') as _wf:
-                json.dump(d, _wf, ensure_ascii=False, indent=1)
-        except Exception:
-            traceback.print_exc()
+        atomic_write_json(os.path.join(rd, target), d)
 
     # S13：写口径指纹 + 结单软闸门（规则文件在判分后改过 → 警告，不阻断）
     _fp = rules_fingerprint(pname)
@@ -689,8 +690,7 @@ def finalize(params):
             t.setdefault('完成时间', now())
             t['得分'] = d.get('小计')
             t['满分'] = d.get('满分')
-        with open(fp, 'w', encoding='utf-8') as f:
-            json.dump(t, f, ensure_ascii=False, indent=1)
+        atomic_write_json(fp, t)
         updated.append(t.get('id'))
 
     if blocked:
