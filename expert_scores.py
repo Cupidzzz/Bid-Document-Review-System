@@ -23,6 +23,19 @@ NUM_RE = re.compile(r'-?\d+(?:\.\d+)?')
 
 
 # ---------------------------------------------------------------- 读取 PDF
+def _read_json(path):
+    """读 JSON 并及时关闭文件（2026-11-27：原先读完不关句柄，
+    Windows 下会短暂锁住文件，紧接着改名 / 删除可能失败）。"""
+    with io.open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def _write_text(path, text):
+    """写文本并及时关闭（同上；未关闭时内容可能尚未落盘就被别处读取）。"""
+    with io.open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+
+
 def _page_texts(pdf_path):
     """返回 [(页码, 文本)]；无文字页用导出的图 OCR 补"""
     import pdf_text
@@ -626,7 +639,7 @@ def extract(project_dir, on_progress=None):
     rf = os.path.join(project_dir, '评分标准.json')
     if os.path.isfile(rf):
         try:
-            rules = json.load(io.open(rf, encoding='utf-8'))
+            rules = _read_json(rf)
             for g in rules.get('分组') or []:
                 for it in g.get('项') or []:
                     if it.get('名称'):
@@ -758,8 +771,8 @@ def extract(project_dir, on_progress=None):
            '专家': experts_seen,
            '文件': docs, '候选': uniq, '告警': warns,
            '说明': '候选仅作预填建议，须在「录入表」确认并保存后才参与对比'}
-    io.open(os.path.join(d, '_提取.json'), 'w', encoding='utf-8').write(
-        json.dumps(res, ensure_ascii=False, indent=1))
+    _write_text(os.path.join(d, '_提取.json'),
+                json.dumps(res, ensure_ascii=False, indent=1))
     return res
 
 
@@ -771,7 +784,7 @@ def load_entries(project_dir):
     p = entries_path(project_dir)
     if os.path.isfile(p):
         try:
-            return json.load(io.open(p, encoding='utf-8'))
+            return _read_json(p)
         except Exception:
             return {}
     return {}
@@ -781,8 +794,8 @@ def save_entries(project_dir, data):
     d = os.path.join(project_dir, '评委打分')
     os.makedirs(d, exist_ok=True)
     data['更新时间'] = _now()
-    io.open(os.path.join(d, '_录入.json'), 'w', encoding='utf-8').write(
-        json.dumps(data, ensure_ascii=False, indent=1))
+    _write_text(os.path.join(d, '_录入.json'),
+                json.dumps(data, ensure_ascii=False, indent=1))
     return data
 
 
@@ -808,7 +821,7 @@ def compare(project_dir, warn=0.5, alert=1.5):
     out = []
     for fn in sorted(glob.glob(os.path.join(rdir, '*_复核结果.json'))):
         try:
-            res = json.load(io.open(fn, encoding='utf-8'))
+            res = _read_json(fn)
         except Exception:
             continue
         unit = res.get('投标人') or ''

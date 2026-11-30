@@ -3,13 +3,14 @@ chcp 65001 >nul
 rem （中文注释需要 65001 代码页；写在 chcp 之前会被解析错乱）
 rem 说明：本脚本存在的唯一原因，是让 pwsh 不必去捕获外部程序的 stdio；
 rem 受限沙箱下那样会直接 Access is denied，而 cmd 的文件重定向不受影响。
-rem 输出固定按 UTF-8 写进 py_last.log，读它的方式：
-rem   Get-Content py_last.log -Encoding UTF8
+rem 输出固定按 UTF-8 写进 log\py_last.log（2026-11-25 起所有日志都放 log\），读它的方式：
+rem   Get-Content log\py_last.log -Encoding UTF8
 rem 用法：cmd /c py.cmd your_script.py [参数...]（退出码原样透传）
 rem
 setlocal
 set "PY=python"
-set "LOG=%~dp0py_last.log"
+if not exist "%~dp0log" mkdir "%~dp0log"
+set "LOG=%~dp0log\py_last.log"
 set "PYTHONIOENCODING=utf-8"
 set "PYTHONUNBUFFERED=1"
 

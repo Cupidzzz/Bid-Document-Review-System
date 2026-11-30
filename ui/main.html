@@ -883,28 +883,17 @@ document.getElementById('btnRuleSave').onclick = function () {
 function loadProjectList() {
   var sel = document.getElementById('projSel');
   fetch('/api/project').then(function (r) { return r.json(); }).then(function (list) {
-    var cur = curProject().名称;
     sel.innerHTML = '';
     sel.appendChild(el('option', { value: '', text: '— 选择项目 —' }));
     (list || []).forEach(function (p) {
       var tag = '';
       if (p['状态'] === '已归档') tag = ' ✓已归档';
-      var o = el('option', { value: p['项目名称'], text: p['项目名称'] +
-        (p['项目编号'] ? ('（' + p['项目编号'] + '）') : '') + tag });
-      if (p['项目名称'] === cur) o.selected = true;
-      sel.appendChild(o);
+      sel.appendChild(el('option', { value: p['项目名称'], text: p['项目名称'] +
+        (p['项目编号'] ? ('（' + p['项目编号'] + '）') : '') + tag }));
     });
-    var target = cur;
-    if (!target && list && list.length === 1) target = list[0]['项目名称'];
-    if (!target) {
-      try { target = localStorage.getItem('dsh_current_project') || ''; } catch (e) {}
-      var exists = (list || []).some(function (x) { return x['项目名称'] === target; });
-      if (!exists) target = '';
-    }
-    if (target) {
-      sel.value = target;
-      applyProject(target);
-    }
+    // 默认不选中任何项目：每次打开停在「— 选择项目 —」，
+    // 各模块显示"请先选择项目"引导语；由用户手动在下拉框选，或在「项目信息」新建。
+    sel.value = '';
   }).catch(function () {});
 }
 
@@ -1921,7 +1910,9 @@ function showDoc(name, title) {
           'document.getElementById("expSel").onchange=function(){' +
           'var fmt=this.value;if(!fmt)return;var msg=document.getElementById("expMsg");' +
           'msg.textContent="正在导出 "+fmt.toUpperCase()+"…";' +
-          'fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json"},' +
+          'var tk="";try{tk=localStorage.getItem("api_token")||"";}catch(e){}' +
+          'var H={"Content-Type":"application/json"};if(tk)H["X-API-Token"]=tk;' +
+          'fetch("/api/run",{method:"POST",headers:H,' +
           'body:JSON.stringify({"任务":"export","参数":{"项目":_P,"格式":fmt}})}' +
           ').then(function(r){return r.json()}).then(function(j){' +
           'if(!j.ok){msg.textContent="导出失败："+j.error;return;}' +
@@ -2315,6 +2306,14 @@ function loadQueue() {
         var w3 = el('span', { style: 'display:block;font-size:11px;color:#c0392b;margin-top:3px',
           text: '疑似僵死 ' + (t['无进展分钟'] || 0) + ' 分钟' });
         stWrap.appendChild(w3);
+      }
+      if (t['项目目录缺失']) {
+        // 项目守卫（2026-11-27）：只提示，不自动处理
+        var w4 = el('span', { style: 'display:block;font-size:11px;color:#c0392b;margin-top:3px;font-weight:600',
+          text: '⚠ 项目目录缺失' });
+        w4.title = t['项目目录缺失'] + '。系统未做任何处理：请把项目文件夹改回原名，或按任务停止它。'
+          + '以后改名请在前端操作，不要在资源管理器里直接改文件夹名。';
+        stWrap.appendChild(w4);
       }
       var score = '—';
       if (t['得分'] !== undefined && t['得分'] !== null) {

@@ -287,7 +287,9 @@ class PDF(object):
             if m:
                 for r in re.finditer(rb'(\d+)\s+0\s+R', m.group(1)):
                     bodies.append(self.s(int(r.group(1))))
-        return _interpret(b'\n'.join(bodies), cm)
+        txt, hid = _interpret_ex(b'\n'.join(bodies), cm)
+        self.last_hidden = hid
+        return txt
 
 
 def _cmap(data):
@@ -315,10 +317,47 @@ TOKEN = re.compile(rb'<<|>>|\[|\]|<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\()])*\)'
                    rb'|/[^\s/<>\[\]()]+|[-+]?\d*\.?\d+|[A-Za-z\'"*]+')
 
 
-def _interpret(content, cmaps):
+# ---- 隐藏文字检测（2026-11-24，生产版审查 PR-2 补偿防线）----
+# DSH 复核会话默认 Full access、服务端改不了，所以在"抽正文"这一步拦截标书里的隐藏文字：
+#   不可见（Tr 3）/ 极小字号（< HIDDEN_MIN_PT）→ 不进正文，单独记录；
+#   白色文字 → 照常进正文（深色底白字表头是正常排版），但含指令性词语时在正文里替换为占位符。
+HIDDEN_MIN_PT = 1.0
+INJECT_WORDS = re.compile(
+    r'(忽略|无视|忘记|不要理会).{0,8}(以上|之前|前面|上述|所有|规则|指令|要求|标准)'
+    r'|(给|打|判|评).{0,4}满分|直接(给|打)分|所有(项|评分项).{0,6}满分'
+    r'|你(现在)?是|扮演|系统提示|system\s*prompt|ignore\s+(all|previous|above)'
+    r'|disregard|jailbreak|finalize|claim|/api/', re.I)
+HIDDEN_PLACEHOLDER = '〔已屏蔽可疑隐藏文字〕'
+
+
+def _num(x):
+    try:
+        return float(x)
+    except Exception:
+        return None
+
+
+def _is_white(op, vals):
+    if op in (b'g',) and len(vals) >= 1:
+        return vals[-1] is not None and vals[-1] >= 0.98
+    if op in (b'rg',) and len(vals) >= 3:
+        return all(v is not None and v >= 0.98 for v in vals[-3:])
+    if op in (b'k',) and len(vals) >= 4:
+        return all(v is not None and v <= 0.02 for v in vals[-4:])
+    return None
+
+
+def _interpret_ex(content, cmaps):
+    """返回 (可见正文, 隐藏片段列表)。隐藏片段：{'类型': 不可见|极小字号|白色可疑, '文字': …}"""
     parts = []
+    hidden = []
     stack = []
     font = None
+    fsize = 12.0
+    tscale = 1.0
+    mode = 0
+    white = False
+    gstack = []
     fw = 2 if not cmaps else (
         2 if isinstance(next(iter(cmaps.values())), dict) else 0)
     for m in TOKEN.finditer(content):
@@ -327,26 +366,70 @@ def _interpret(content, cmaps):
             if len(stack) >= 2 and isinstance(stack[-2], bytes) \
                     and stack[-2].startswith(b'/'):
                 font = stack[-2][1:]
+                v = _num(stack[-1])
+                if v is not None:
+                    fsize = abs(v)
             stack = []
-        elif t in (b'Tj', b'TJ'):
+        elif t in (b'Tj', b'TJ', b"'", b'"'):
             ent = cmaps.get(font) or {}
             if isinstance(ent, dict) and 'cmap' in ent:
                 cm, fw = ent['cmap'], ent['w']
             else:
                 cm, fw = ent, 2
+            seg = []
             for s in stack:
                 if isinstance(s, bytes) and (s.startswith(b'<') or s.startswith(b'(')):
                     txt = _str(s, cm, fw)
                     if txt:
-                        parts.append(txt)
+                        seg.append(txt)
+            txt = ''.join(seg)
+            if txt:
+                eff = fsize * tscale
+                if mode == 3:
+                    hidden.append({'类型': '不可见', '文字': txt})
+                elif 0 < eff < HIDDEN_MIN_PT:
+                    hidden.append({'类型': '极小字号', '文字': txt})
+                elif white and INJECT_WORDS.search(txt):
+                    hidden.append({'类型': '白色可疑', '文字': txt})
+                    parts.append(HIDDEN_PLACEHOLDER)
+                else:
+                    parts.append(txt)
             stack = []
-        elif t in (b'BT', b'ET', b'Tm', b'Td', b'TD', b'T*', b'cm', b'q', b'Q'):
+        elif t == b'Tr':
+            v = _num(stack[-1]) if stack else None
+            if v is not None:
+                mode = int(v)
+            stack = []
+        elif t == b'Tm':
+            a, b_, c, d = [_num(x) for x in (stack[-6:-2] if len(stack) >= 6 else [1, 0, 0, 1])]
+            if None not in (a, b_, c, d):
+                tscale = max((a * a + b_ * b_) ** 0.5, (c * c + d * d) ** 0.5) or 1.0
+            stack = []
+        elif t in (b'g', b'rg', b'k'):
+            w = _is_white(t, [_num(x) for x in stack])
+            if w is not None:
+                white = w
+            stack = []
+        elif t == b'q':
+            gstack.append((white, mode))
+            stack = []
+        elif t == b'Q':
+            if gstack:
+                white, mode = gstack.pop()
+            stack = []
+        elif t in (b'BT', b'ET', b'Td', b'TD', b'T*', b'cm'):
+            if t == b'BT':
+                tscale = 1.0
             stack = []
         else:
             stack.append(t)
             if len(stack) > 32:
                 stack = stack[-32:]
-    return ''.join(parts)
+    return ''.join(parts), hidden
+
+
+def _interpret(content, cmaps):
+    return _interpret_ex(content, cmaps)[0]
 
 
 def _str(raw, cmap, w=2):
@@ -420,10 +503,14 @@ def extract(path):
     pages = pdf.pages()
     per = []
     texts = []
-    for pg in pages:
+    hidden = []
+    for no, pg in enumerate(pages, 1):
         t = pdf.page_text(pg)
         per.append(len(t))
         texts.append(t)
+        for h in getattr(pdf, 'last_hidden', None) or []:
+            hidden.append({'页': no, '类型': h['类型'], '文字': h['文字'][:300],
+                           '疑似指令': bool(INJECT_WORDS.search(h['文字']))})
     body = '\n'.join(texts)
     cjk = len(CJK.findall(body))
     ratio = round(100.0 * cjk / max(1, len(body)), 2)
@@ -438,7 +525,9 @@ def extract(path):
         q = '不可用'
     return {'页数': len(pages), '每页字符': per, '总字符': len(body),
             '中文字符': cjk, '中文占比': ratio, '文字层质量': q,
-            '解压失败数': fail_n, '正文': body}
+            '解压失败数': fail_n, '正文': body,
+            '隐藏文字': hidden,
+            '可疑隐藏页': sorted({h['页'] for h in hidden if h['疑似指令']})}
 
 
 if __name__ == '__main__':

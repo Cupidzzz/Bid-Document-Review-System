@@ -32,6 +32,7 @@ import os
 import sys
 import threading
 import time
+import traceback  # 2026-11-27：手写补识 except 分支用到，原先未导入（NameError）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VEND = os.path.join(HERE, 'vendor')

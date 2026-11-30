@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
+r"""
 download_ov.py —— 从清华镜像下载 OpenVINO 引擎 wheel（可选加速引擎）
 
 OpenVINO 是 OCR 的加速推理后端（实测比 onnxruntime 快 5~20 倍），但不是必需：

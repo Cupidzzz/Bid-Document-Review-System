@@ -65,7 +65,7 @@ start_server.cmd
 ```
 
 然后浏览器打开 http://127.0.0.1:8767/ —— 首次打开会弹「访问口令」框，口令在
-服务启动窗口的「口令」行（或 `workpi_token.txt`）；每重启一次口令会重新生成。
+服务启动窗口的「口令」行（或 `workpi_token.txt`）；口令**跨重启复用**，前端记住后不用反复输。
 
 ## 安装
 
@@ -81,10 +81,19 @@ start_server.cmd
 
 ```
 server.py           服务端主程序（路由 / 队列 / 预处理 / OCR / 汇总）
-ui/main.html        前端单页
+review_cmds.py      复核核心命令（证据审计 / 自动评分核对 / 规则快照）
+project_ops.py      项目操作（保存 / 改名 / 删除 / 归档 / 解档）
+archive.py          结项汇总 + 结单
+ocr_cmds.py         OCR 命令（ocr_pages / ocr_plan 等）
+expert_ops.py       评委打分编排
+routes_get.py       GET 接口体
+upload_ops.py       招标 / 投标文件上传
+project_guard.py    项目守卫（改名 / 删除保护、项目ID）
 ocr_text.py         OCR（PP-OCRv4 + onnxruntime / openvino 双后端）
-download_ocr.py     依赖下载（带 SHA256 校验）
+pdf_text.py / pdf_images.py    PDF 文字层抽取 / 扫描页导出
 wake.py             唤醒 agent 会话
+download_ocr.py     依赖下载（带 SHA256 校验）
+download_ov.py      OpenVINO 引擎下载
 vendor/             打包的第三方依赖（onnxruntime 引擎等）
 vendor_ov/          打包的 OpenVINO 引擎（可选，不装则回退 onnxruntime）
 requirements.txt    锁定依赖版本

@@ -13,9 +13,26 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, 'work')
 TMP_DIR = os.path.join(WORK, 'tmp')   # 临时文件统一放这里，不散落在 work 根目录
-RESCUE_LOG = os.path.join(WORK, 'rescue_log.json')
-FRONT_LOG = os.path.join(WORK, 'front_log.json')   # 前端上报的运行/错误日志（最多 300 条）
-ISSUE_LOG = os.path.join(WORK, '复核问题反馈.json')   # agent 复核中发现的问题反馈（最多 500 条）
+# 2026-11-25 改名：这是看门狗的运行状态（重发次数统计、/api/rescue 读取），不是日志
+RESCUE_LOG = os.path.join(WORK, 'rescue_state.json')
+_OLD_RESCUE = os.path.join(WORK, 'rescue_log.json')
+if not os.path.exists(RESCUE_LOG) and os.path.isfile(_OLD_RESCUE):
+    try:
+        os.replace(_OLD_RESCUE, RESCUE_LOG)   # 首次启动自动迁移旧文件，历史不丢
+    except Exception:
+        pass
+# 2026-11-25：前端日志改为文本，按天写 log\\front_YYYYMMDD.log（一行一条，保留 30 天）
+LOG_DIR = os.path.join(HERE, 'log')
+FRONT_LOG = os.path.join(WORK, 'front_log.json')   # 旧 JSON（只读归档，不再写入）
+FRONT_KEEP_DAYS = int(os.environ.get('LOG_KEEP_DAYS') or 30)
+# agent 复核中发现的问题反馈（最多 500 条）；2026-11-25 由「复核问题反馈.json」改为英文名
+ISSUE_LOG = os.path.join(WORK, 'review_issues.json')
+_OLD_ISSUE = os.path.join(WORK, '复核问题反馈.json')
+if not os.path.exists(ISSUE_LOG) and os.path.isfile(_OLD_ISSUE):
+    try:
+        os.replace(_OLD_ISSUE, ISSUE_LOG)   # 首次启动自动迁移旧文件，历史不丢
+    except Exception:
+        pass
 OCR_STATS = os.path.join(WORK, 'ocr_stats.json')   # 最近一次预热的吞吐落盘
 
 
@@ -82,29 +99,56 @@ def rescue_log_add(kind, tid, msg, **kw):
         traceback.print_exc()
 
 
-def front_log_add(level, msg, **kw):
-    """记一条前端上报日志（最多留 300 条），落盘 work\\front_log.json。"""
+def _front_purge():
+    if FRONT_KEEP_DAYS <= 0:
+        return
+    cutoff = (datetime.datetime.now()
+              - datetime.timedelta(days=FRONT_KEEP_DAYS)).strftime('%Y%m%d')
     try:
-        items = []
-        if os.path.isfile(FRONT_LOG):
+        for nm in os.listdir(LOG_DIR):
+            if (nm.startswith('front_') and nm.endswith('.log')
+                    and nm[6:14].isdigit() and nm[6:14] < cutoff):
+                try:
+                    os.remove(os.path.join(LOG_DIR, nm))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+_FRONT_DAY = [None]
+
+
+def front_log_add(level, msg, **kw):
+    """记一条前端上报日志，追加到 log\\front_YYYYMMDD.log（一行一条）。
+
+    格式：[时间] [级别] 消息  | 上下文={...}
+    换行等控制字符替换为空格，保证一条记录只占一行。"""
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        day = datetime.datetime.now().strftime('%Y%m%d')
+        if _FRONT_DAY[0] != day:
+            _FRONT_DAY[0] = day
+            _front_purge()
+
+        def _one(s):
+            return ' '.join(str(s).split())
+
+        line = '[%s] [%s] %s' % (now(), _one(level)[:20] or 'info', _one(msg))
+        if kw:
             try:
-                with open(FRONT_LOG, encoding='utf-8') as f:
-                    items = json.load(f) or []
+                extra = json.dumps(kw, ensure_ascii=False, separators=(',', ':'))
             except Exception:
-                items = []
-        entry = {'时间': now(), '级别': level, '消息': msg}
-        entry.update(kw)
-        items.append(entry)
-        items = items[-300:]
-        os.makedirs(WORK, exist_ok=True)
-        with open(FRONT_LOG, 'w', encoding='utf-8') as f:
-            json.dump(items, f, ensure_ascii=False, indent=1)
+                extra = repr(kw)
+            line += '  | ' + _one(extra)[:2000]
+        with open(os.path.join(LOG_DIR, 'front_%s.log' % day), 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
     except Exception:
         traceback.print_exc()
 
 
 def issue_add(pname, unit, category, note, **kw):
-    """记一条复核问题反馈（最多留 500 条），落盘 work\\复核问题反馈.json。"""
+    """记一条复核问题反馈（最多留 500 条），落盘 work\\review_issues.json。"""
     try:
         items = []
         if os.path.isfile(ISSUE_LOG):

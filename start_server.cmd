@@ -5,9 +5,11 @@ rem
 rem What this window shows:
 rem   1) the wake target that will actually be used (binding file wins)
 rem   2) whether 8767 is already in use (then it refuses; stop it first)
-rem   3) after start: the new banner lines from server.out.log, or the error
+rem   3) after start: the new banner lines from today's log, or the error
 rem
-rem The server itself runs in a separate minimized window; full log = server.out.log
+rem The server itself runs in a separate minimized window;
+rem logs go to log\server_YYYYMMDD.log (one file per day, server.py switches at midnight,
+rem rolls to _2, _3 ... above 30 MB). The old single server.out.log is no longer written.
 rem
 rem usage: start_server.cmd
 rem stop : stop_server.cmd   (or close the minimized window)
@@ -65,24 +67,24 @@ echo.
 pause
 exit /b 2
 
-rem --- 3) rotate the log if larger than 30 MB before start ---
 :launch
-rem --- rotate the log if it gets big (keeps start-up reads fast) ---
-for %%A in (server.out.log) do if %%~zA GTR 31457280 (
-  echo Log is larger than 30 MB -- rotating to server.out.log.1
-  if exist server.out.log.1 del /q server.out.log.1
-  move /y server.out.log server.out.log.1 >nul
-)
+rem --- 3) today's log file: log\server_YYYYMMDD.log (rotation is done by server.py) ---
+set "LOGF="
+for /f "delims=" %%i in ('"%PY%" ops\_start_check.py logpath') do set "LOGF=%%i"
+if not defined LOGF set "LOGF=log\server_boot.log"
+if not exist log mkdir log
+rem cmd redirect goes to log\console.log (only pre-start errors land there);
+rem server.py itself writes %LOGF% -- the two must be different files, or Windows locks it
 rem record current log length; only echo lines added after start
 set "MARK="
 for /f %%i in ('"%PY%" ops\_start_check.py mark') do set "MARK=%%i"
 if not defined MARK set "MARK=0"
 
 echo Server: http://127.0.0.1:8767/
-echo Log   : server.out.log
+echo Log   : %LOGF%
 rem start the server: -u unbuffered; host 127.0.0.1 = localhost only
 rem the server runs in a separate minimized window; closing it stops the service
-start "" /min cmd /c ""%PY%" -u server.py --host 127.0.0.1 --port 8767 >> server.out.log 2>&1"
+start "" /min cmd /c ""%PY%" -u server.py --host 127.0.0.1 --port 8767 --log-dir log >> log\console.log 2>&1"
 
 rem --- 3) read back only the lines written after we started ---
 rem (ping instead of timeout: timeout fails when stdin is redirected)
@@ -90,7 +92,7 @@ rem wait about 5s before reading the log (ping as sleep; timeout fails when stdi
 rem first OpenVINO load may exceed 3s, so 6 pings (about 5s)
 ping -n 6 127.0.0.1 >nul
 echo.
-echo ---------- startup result (new lines in server.out.log) ----------
+echo ---------- startup result (new lines in %LOGF%) ----------
 "%PY%" ops\_start_check.py banner %MARK%
 if errorlevel 1 goto :fail
 echo ---------------------------------------------------------------
@@ -102,7 +104,7 @@ exit /b 0
 
 :fail
 echo.
-echo [STOP] server failed to start -- see server.out.log for the traceback.
+echo [STOP] server failed to start -- see %LOGF% for the traceback.
 echo.
 pause
 exit /b 1

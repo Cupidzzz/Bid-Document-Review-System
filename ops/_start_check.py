@@ -4,7 +4,8 @@
 用法：
     python _start_check.py wake        # 打印实际唤醒目标；解析失败退出码 1
     python _start_check.py port        # 8767 已被监听 → 退出码 0；空闲 → 1
-    python _start_check.py mark        # 打印 server.out.log 当前行数（启动前调用）
+    python _start_check.py logpath     # 打印当天日志路径 log\\server_YYYYMMDD.log（并建好 log 目录）
+    python _start_check.py mark        # 打印当天日志当前行数（启动前调用）
     python _start_check.py banner N    # 只打印第 N 行之后的内容，并判断启动是否成功
 """
 import os
@@ -12,7 +13,16 @@ import socket
 import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 本脚本在子目录；HERE 仍指 pipeline 根
-LOG = os.path.join(HERE, 'server.out.log')
+LOG_DIR = os.path.join(HERE, 'log')
+
+
+def today_log():
+    """当天日志：log\\server_YYYYMMDD.log（与 server.py 的 DailyLog 命名一致）。"""
+    import datetime
+    return os.path.join(LOG_DIR, 'server_%s.log' % datetime.datetime.now().strftime('%Y%m%d'))
+
+
+LOG = today_log()
 sys.path.insert(0, HERE)
 
 
@@ -52,14 +62,21 @@ def mark():
 
 
 def banner(offset):
-    if not os.path.isfile(LOG):
-        print('(server.out.log 不存在)')
-        return 1
     lines = []
-    with open(LOG, encoding='utf-8', errors='replace') as f:
-        for i, ln in enumerate(f):
-            if i >= offset:
-                lines.append(ln.rstrip())
+    if os.path.isfile(LOG):
+        with open(LOG, encoding='utf-8', errors='replace') as f:
+            for i, ln in enumerate(f):
+                if i >= offset:
+                    lines.append(ln.rstrip())
+    # 启动早期（日志模块接管前）的报错会落在 log\\console.log：最近 2 分钟内有改动就一并检查
+    con = os.path.join(LOG_DIR, 'console.log')
+    try:
+        import time
+        if os.path.isfile(con) and time.time() - os.path.getmtime(con) < 120:
+            with open(con, encoding='utf-8', errors='replace') as f:
+                lines += [ln.rstrip() for ln in f.readlines()[-40:]]
+    except Exception:
+        pass
     if not lines:
         print('(启动后日志仍然是空的——服务可能没起来)')
         return 1
@@ -88,6 +105,10 @@ def main(argv):
         return wake_target()
     if cmd == 'port':
         return 0 if port_busy() else 1
+    if cmd == 'logpath':
+        os.makedirs(LOG_DIR, exist_ok=True)
+        print(os.path.relpath(LOG, HERE))
+        return 0
     if cmd == 'mark':
         return mark()
     if cmd == 'banner':
