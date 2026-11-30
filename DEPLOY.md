@@ -61,6 +61,7 @@ cd Bid-Document-Review-System
 
 > 克隆下来的仓库**没有** `vendor\`、`vendor_ov\` 两个目录（太大，未进 git），下面两步补齐。
 > **如果你本机已经跑通过**（有 `vendor\`、`vendor_ov\`），直接整个复制到新机器，跳到第六节「启动」即可。
+> **一键部署**：clone 后直接运行 `deploy.cmd`，自动完成第四、五节的依赖 + 引擎安装（交互式，会问是否装 OpenVINO）。手动分步走第四、五节也行，效果一样。
 
 ---
 
