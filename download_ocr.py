@@ -62,25 +62,53 @@ def _sha256_of(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _locked_versions():
+    """从 requirements.txt 读取 {包名小写: 版本} 锁定映射（P1-5：按锁定版本下载，不取最新）。"""
+    req = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'requirements.txt')
+    out = {}
+    try:
+        with open(req, encoding='utf-8') as f:
+            for ln in f:
+                ln = ln.split('#')[0].strip()
+                if '==' in ln:
+                    pkg, ver = ln.split('==', 1)
+                    out[pkg.strip().lower()] = ver.strip()
+    except Exception:
+        pass
+    return out
+
+
+def _fn_version(fn):
+    """wheel 文件名第二段即版本号（PyYAML-6.0.3-cp39-... -> 6.0.3）。"""
+    parts = fn.split('-')
+    return parts[1] if len(parts) >= 2 else ''
+
+
 def main(out):
     os.makedirs(out, exist_ok=True)
+    locked = _locked_versions()
     for pkg in PKGS:
         try:
             t = time.time()
             html = op.open(BASE % pkg, timeout=30).read().decode('utf-8', 'replace')
             # 完整链接（保留 #sha256= 片段，供下载后校验）
             links = re.findall(r'href=[\'"]([^\'"]*?\.whl[^\'"]*)[\'"]', html)
+            want = locked.get(pkg.lower())
             cand = []
             for href in links:
                 u, sha = _parse_link(href)
                 fn = os.path.basename(u)
-                if usable(fn):
+                if usable(fn) and (not want or _fn_version(fn) == want):
                     cand.append((ver_key(fn), platform_rank(fn), u, fn, sha))
             if not cand:
-                print('SKIP %-24s 无适用 wheel' % pkg, flush=True)
+                print('SKIP %-24s 无适用 wheel%s' % (pkg, ('（锁定 %s）' % want) if want else ''),
+                      flush=True)
                 continue
             cand.sort()
             _v, _p, u, fn, sha = cand[-1]
+            if not sha:
+                print('FAIL %-24s 镜像未提供 SHA256，拒绝下载（防未校验）' % pkg, flush=True)
+                continue
             if u.startswith('/'):
                 u = 'https://pypi.tuna.tsinghua.edu.cn' + u
             elif not u.startswith('http'):

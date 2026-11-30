@@ -540,6 +540,8 @@ def archive(params):
 def finalize(params):
     pname = (params.get('项目') or '').strip()
     unit = (params.get('投标单位') or '').strip()
+    if any(c in unit for c in '\\/:*?"<>|') or unit in ('.', '..'):
+        return _archive_reply_err(400, '投标单位名称非法：%s' % unit)
     if not pname:
         return _archive_reply_err(400, '缺少「项目」参数')
     pd = project_dir_for(pname)

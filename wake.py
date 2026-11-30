@@ -300,6 +300,29 @@ def _norm_path(p):
     return os.path.normcase(os.path.normpath(p or ''))
 
 
+def _atomic_write_workspace(data):
+    """P0-2：写 workspace.json 先备份 + 原子替换（临时文件 + os.replace），防并发写损坏。"""
+    tmp = WORKSPACE_JSON + '.tmp.%d' % os.getpid()
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=4)
+        if os.path.isfile(WORKSPACE_JSON):
+            try:
+                with open(WORKSPACE_JSON, 'rb') as _s, \
+                     open(WORKSPACE_JSON + '.bak_before_write', 'wb') as _d:
+                    _d.write(_s.read())
+            except Exception:
+                pass
+        os.replace(tmp, WORKSPACE_JSON)
+    except Exception:
+        try:
+            if os.path.isfile(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        raise
+
+
 def register_in_workspace(sid, pin=True, path=None):
     """把新会话登记到「投标文件复核」工作区，并默认置顶（pinned）。
 
@@ -353,8 +376,7 @@ def register_in_workspace(sid, pin=True, path=None):
         pinned = True
 
     try:
-        with open(WORKSPACE_JSON, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        _atomic_write_workspace(data)
     except Exception as e:
         return False, '写 workspace.json 失败：%r' % e
     return True, '已登记到「%s」%s' % (os.path.basename(target) or target,
@@ -380,8 +402,7 @@ def unpin_session(sid):
         g = data.setdefault('global', {})
         pl = [x for x in (g.get('pinnedSessionIds') or []) if str(x) != sid]
         g['pinnedSessionIds'] = pl
-        with open(WORKSPACE_JSON, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        _atomic_write_workspace(data)
         return True, '已取消置顶（改文件）：%s' % sid
     except Exception as e:
         return False, '取消置顶失败：%r' % e

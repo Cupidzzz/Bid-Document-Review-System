@@ -62,6 +62,15 @@ def _sha256_of(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# P1-5：OpenVINO 版本锁定（requirements.txt 里 openvino 是注释的可选项，这里内嵌锁定）
+OV_LOCKED = {'openvino': '2025.3.0'}
+
+
+def _fn_version(fn):
+    parts = fn.split('-')
+    return parts[1] if len(parts) >= 2 else ''
+
+
 def main(out):
     os.makedirs(out, exist_ok=True)
     for pkg in PKGS:
@@ -69,17 +78,22 @@ def main(out):
             t = time.time()
             html = op.open(BASE % pkg, timeout=30).read().decode('utf-8', 'replace')
             links = re.findall(r'href=[\'"]([^\'"]*?\.whl[^\'"]*)[\'"]', html)
+            want = OV_LOCKED.get(pkg.lower())
             cand = []
             for href in links:
                 u, sha = _parse_link(href)
                 fn = os.path.basename(u)
-                if usable(fn):
+                if usable(fn) and (not want or _fn_version(fn) == want):
                     cand.append((ver_key(fn), platform_rank(fn), u, fn, sha))
             if not cand:
-                print('SKIP %-24s 无适用 wheel' % pkg, flush=True)
+                print('SKIP %-24s 无适用 wheel%s' % (pkg, ('（锁定 %s）' % want) if want else ''),
+                      flush=True)
                 continue
             cand.sort()
             _v, _p, u, fn, sha = cand[-1]
+            if not sha:
+                print('FAIL %-24s 镜像未提供 SHA256，拒绝下载（防未校验）' % pkg, flush=True)
+                continue
             if u.startswith('/'):
                 u = 'https://pypi.tuna.tsinghua.edu.cn' + u
             elif not u.startswith('http'):

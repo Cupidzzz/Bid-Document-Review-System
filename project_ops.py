@@ -700,6 +700,9 @@ def post_rules(read_body):
     pname = ((d.get('项目') or {}).get('名称') or '').strip()
     pf = None
     if pname:
+        _nerr = _S.check_name(pname, '项目名称')
+        if _nerr:
+            return _po_reply_err(400, _nerr)
         pd = _S.project_dir_for(pname, create=True)
         if pd:
             pf = os.path.join(pd, '评分标准.json')

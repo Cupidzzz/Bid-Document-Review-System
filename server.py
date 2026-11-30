@@ -1406,7 +1406,14 @@ def _read_kept_section(pd, start_mark, end_marks):
     return body
 
 def _vol_page_text(vol_lines, ocr_cache, vol, pg):
-    """取某册某页的文本：文字层（>40 字）优先，否则回 OCR 缓存。"""
+    """取某册某页的文本：文字层（>40 字）优先，否则回 OCR 缓存。
+    出处未写册名（vol 空）时回退到唯一册（只有一册才回退，多册仍需写册名）。"""
+    if not vol:
+        vols = list(vol_lines.keys())
+        if len(vols) == 1:
+            vol = vols[0]
+        else:
+            return ''
     ls = vol_lines.get(vol) or []
     if 1 <= pg <= len(ls):
         t = (ls[pg - 1] or '').strip()
@@ -1465,6 +1472,7 @@ def verify_result_evidence(d, pname, unit):
                 info = _ot.collect_page_images(pdir)
                 per = (info or {}).get('页') or {}
                 for pg, imgs in per.items():
+                    _merged = []
                     for img in imgs:
                         cf = _ot._cache_file(img)
                         if not os.path.isfile(cf):
@@ -1476,9 +1484,12 @@ def verify_result_evidence(d, pname, unit):
                         except Exception:
                             txt = ''
                         if txt:
-                            for _vn in _vnames:
-                                ocr_cache[(_vn, pg)] = txt
-                            break
+                            _merged.append(txt)
+                    if _merged:
+                        # P1-3：同页多图（i0/i1/i2）OCR 文本全部拼接，不漏后续图片
+                        _joined = '\n'.join(_merged)
+                        for _vn in _vnames:
+                            ocr_cache[(_vn, pg)] = _joined
         for it in (d.get('评分') or []):
             cit = as_text(it.get('出处'))
             basis = as_text(it.get('依据'))

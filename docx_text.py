@@ -17,12 +17,17 @@ def extract(path):
             info = z.getinfo('word/document.xml')
         except KeyError:
             raise ValueError('不是有效的 docx（缺 word/document.xml）')
-        # P2-10：zip 炸弹防护——解压后体积超上限直接拒绝
-        if info.file_size > _MAX_XML_BYTES:
-            raise ValueError('docx 的 document.xml 解压后 %.1f MB，超过 %d MB 上限，已拒绝'
-                             % (info.file_size / 1048576.0,
-                                _MAX_XML_BYTES // 1048576))
-        xml = z.read('word/document.xml')
+        # P2-3：zip 炸弹防护——按实际解压字节流式累加（防伪造 file_size 声明小、实际膨胀大）
+        xml = b''
+        with z.open('word/document.xml') as _zf:
+            while True:
+                _chunk = _zf.read(1024 * 1024)
+                if not _chunk:
+                    break
+                xml += _chunk
+                if len(xml) > _MAX_XML_BYTES:
+                    raise ValueError('docx 的 document.xml 解压后超过 %d MB 上限，已拒绝'
+                                     % (_MAX_XML_BYTES // 1048576))
     # P2-10：拒绝含 DTD/实体的 XML（正常 docx 的 document.xml 不含，含了说明是攻击）
     if b'<!DOCTYPE' in xml or b'<!ENTITY' in xml:
         raise ValueError('docx 的 document.xml 含 DTD/实体声明，已拒绝')

@@ -25,7 +25,7 @@ six==1.17.0
 tqdm==4.70.1
 colorama==0.4.6
 packaging==26.3
-requests==2.25.1
+requests==2.32.3
 
 # —— OpenVINO 引擎（可选：vendor_ov/ 目录，不装则自动回退 onnxruntime）——
 # openvino==2025.3.0

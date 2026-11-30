@@ -16,6 +16,9 @@ pdf_text.py —— 纯标准库 PDF 文本提取（模块2：只需文字与中�
 import re
 import zlib
 
+# P2-3：非图像流解压上限（文字内容流不该超过 50MB，超了视为 zip 炸弹/异常对象）
+_MAX_STREAM_BYTES = 50 * 1024 * 1024
+
 
 class PDF(object):
     def __init__(self, path):
@@ -116,10 +119,13 @@ class PDF(object):
             is_image = (b'/Subtype' in head and b'/Image' in head)
             if b'FlateDecode' in head and not is_image:
                 try:
-                    body = zlib.decompress(body)
+                    _dobj = zlib.decompressobj()
+                    body = _dobj.decompress(body, _MAX_STREAM_BYTES)
+                    if _dobj.unconsumed_tail:
+                        raise ValueError('stream exceeds %d MB' % (_MAX_STREAM_BYTES // 1048576))
                 except Exception:
                     try:
-                        body = zlib.decompressobj().decompress(body)
+                        body = zlib.decompressobj().decompress(body, _MAX_STREAM_BYTES)
                     except Exception:
                         body = b''
                         self.failed_streams.append(num)   # G6：记录解压失败的对象号

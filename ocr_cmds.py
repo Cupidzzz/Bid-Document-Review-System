@@ -77,6 +77,8 @@ def ocr_pages(params):
 
     pname = (params.get('项目') or '').strip()
     unit = (params.get('投标单位') or '').strip()
+    if any(c in unit for c in '\\/:*?"<>|') or unit in ('.', '..'):
+        return _oc_reply_err(400, '投标单位名称非法：%s' % unit)
     if not pname:
         return _oc_reply_err(400, '缺少「项目」参数')
     if not unit:
@@ -277,6 +279,8 @@ def page_crop(params):
 
     pname = (params.get('项目') or '').strip()
     unit = (params.get('投标单位') or '').strip()
+    if any(c in unit for c in '\\/:*?"<>|') or unit in ('.', '..'):
+        return _oc_reply_err(400, '投标单位名称非法：%s' % unit)
     page = params.get('页')
     if not pname:
         return _oc_reply_err(400, '缺少「项目」参数')
@@ -444,6 +448,8 @@ def ocr_search(params):
     """
     pname = (params.get('项目') or '').strip()
     unit = (params.get('投标单位') or '').strip()
+    if any(c in unit for c in '\\/:*?"<>|') or unit in ('.', '..'):
+        return _oc_reply_err(400, '投标单位名称非法：%s' % unit)
     if not pname:
         return _oc_reply_err(400, '缺少「项目」参数')
     if not unit:
@@ -518,6 +524,8 @@ def ocr_search(params):
 def clean_pages(params):
     pname = (params.get('项目') or '').strip()
     unit = (params.get('投标单位') or '').strip()
+    if any(c in unit for c in '\\/:*?"<>|') or unit in ('.', '..'):
+        return _oc_reply_err(400, '投标单位名称非法：%s' % unit)
     if not pname:
         return _oc_reply_err(400, '缺少「项目」参数')
     pd = _S.project_dir_for(pname)
