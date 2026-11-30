@@ -33,6 +33,15 @@ def _rg_reply_err(code, msg):
     return (code, {'ok': False, 'error': msg})
 
 
+def _safe_proj(only):
+    """P1-2：project 查询参数不得含路径穿越字符；非法返回 None。"""
+    if not only:
+        return only
+    if only in ('.', '..') or any(c in only for c in '\\/:*?"<>|'):
+        return None
+    return only
+
+
 def get_bid_files(req_path, p):
     """GET /api/bid_files（P2-1 第 1 步：自 _do_GET 原样抽出）。"""
     qs = urllib.parse.parse_qs(urllib.parse.urlparse(req_path).query)
@@ -53,7 +62,9 @@ def get_bids(req_path, p):
     """GET /api/bids（P2-1 第 1 步：自 _do_GET 原样抽出）。"""
     out = []
     qs = urllib.parse.parse_qs(urllib.parse.urlparse(req_path).query)
-    only = (qs.get('project') or [''])[0].strip()
+    only = _safe_proj((qs.get('project') or [''])[0].strip())
+    if only is None:
+        return _rg_reply(200, {'ok': True, '文件': []})
     bsearch = (os.path.join(_S.PROJ, only, '投标文件')
                if only else _S.BIDS)
     for fp in _S.walk_files(bsearch, '.pdf.json'):
@@ -324,7 +335,9 @@ def get_scores(req_path, p):
     """GET /api/scores（P2-1 第 1 步：自 _do_GET 原样抽出）。"""
     out, seen = [], set()
     qs = urllib.parse.parse_qs(urllib.parse.urlparse(req_path).query)
-    only = (qs.get('project') or [''])[0].strip()
+    only = _safe_proj((qs.get('project') or [''])[0].strip())
+    if only is None:
+        return _rg_reply(200, {'ok': True, '明细': [], '单位数': 0})
     proj_list = [only] if only else (
         sorted(os.listdir(_S.PROJ)) if os.path.isdir(_S.PROJ) else [])
     for proj in proj_list:
@@ -396,7 +409,9 @@ def get_tenders(req_path, p):
     """GET /api/tenders（P2-1 第 1 步：自 _do_GET 原样抽出）。"""
     out = []
     qs = urllib.parse.parse_qs(urllib.parse.urlparse(req_path).query)
-    only = (qs.get('project') or [''])[0].strip()
+    only = _safe_proj((qs.get('project') or [''])[0].strip())
+    if only is None:
+        return _rg_reply(200, {'ok': True, '文件': []})
     plist = [only] if only else (
         sorted(os.listdir(_S.PROJ)) if os.path.isdir(_S.PROJ) else [])
     if True:

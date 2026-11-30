@@ -1895,7 +1895,7 @@ function showDoc(name, title) {
         'div.bar select{padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;' +
         'font:13px "Microsoft YaHei",sans-serif;color:#1f2733}' +
         'div.bar a{color:var(--c-info)}' +
-        '</style></head><body><h2>' + title + '</h2>' +
+        '</style></head><body><h2>' + esc(title) + '</h2>' +
         '<p class="m">' + esc(r['文件']) + '　' + r['字节'] + ' 字节</p>' +
         (name === '复核结果汇总.md' ?
           '<div class="bar"><label>导出：</label>' +
@@ -1906,7 +1906,7 @@ function showDoc(name, title) {
           '<option value="md">导出 Markdown</option>' +
           '</select><span id="expMsg"></span></div>' +
           '<script>' +
-          'var _P=' + JSON.stringify(p.名称) + ';' +
+          'var _P=' + JSON.stringify(p.名称).replace(/</g, '\\u003c') + ';' +
           'document.getElementById("expSel").onchange=function(){' +
           'var fmt=this.value;if(!fmt)return;var msg=document.getElementById("expMsg");' +
           'msg.textContent="正在导出 "+fmt.toUpperCase()+"…";' +

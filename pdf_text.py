@@ -387,7 +387,8 @@ def _interpret_ex(content, cmaps):
                 eff = fsize * tscale
                 if mode == 3:
                     hidden.append({'类型': '不可见', '文字': txt})
-                elif 0 < eff < HIDDEN_MIN_PT:
+                elif eff < HIDDEN_MIN_PT:
+                    # 含 eff <= 0（零字号 0 Tf 或负缩放），一并归为隐藏文字，防绕过
                     hidden.append({'类型': '极小字号', '文字': txt})
                 elif white and INJECT_WORDS.search(txt):
                     hidden.append({'类型': '白色可疑', '文字': txt})
