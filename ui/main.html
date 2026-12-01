@@ -2307,6 +2307,12 @@ function loadQueue() {
           text: '疑似僵死 ' + (t['无进展分钟'] || 0) + ' 分钟' });
         stWrap.appendChild(w3);
       }
+      if (t['超预算'] && !t['疑似僵死']) {
+        var w5 = el('span', { style: 'display:block;font-size:11px;color:#c0392b;margin-top:3px;font-weight:600',
+          text: '⚠ 超出失败/耗时预算' });
+        w5.title = t['超预算'];
+        stWrap.appendChild(w5);
+      }
       if (t['项目目录缺失']) {
         // 项目守卫（2026-11-27）：只提示，不自动处理
         var w4 = el('span', { style: 'display:block;font-size:11px;color:#c0392b;margin-top:3px;font-weight:600',
@@ -2493,6 +2499,38 @@ function loadQueue() {
           }).catch(function (e) { alert('删除失败：' + e.message); });
       };
       ops.appendChild(del);
+      // 执行轨迹 + 失败预算（2026-12-01）：只读查看，不改任务；任何状态都能看
+      var traceBtn = el('button', { style:
+        'padding:2px 8px;font-size:12px;margin-left:6px;border-color:#c8c8e8;color:#4a4a8a',
+        text: '轨迹' + (t['超预算'] ? ' ⚠' : '') });
+      traceBtn.title = t['超预算'] || '查看该任务调用过哪些命令、每次成功还是失败';
+      if (t['超预算']) { traceBtn.style.color = '#c0392b'; traceBtn.style.fontWeight = '700'; }
+      traceBtn.onclick = function () {
+        fetch('/api/task_trace?id=' + encodeURIComponent(t['id']))
+          .then(function (r) { return r.json(); })
+          .then(function (r) {
+            if (!r.ok) { dlgAlert('执行轨迹', esc(r.error || '查询失败')); return; }
+            var rows = (r['轨迹'] || []).map(function (e) {
+              var color = e['结果'] === true ? '#1e7e34' : (e['结果'] === false ? '#c0392b' : '#8a5b00');
+              var mark = e['结果'] === true ? '✓' : (e['结果'] === false ? '✗' : '·');
+              return '<tr><td style="white-space:nowrap;color:#888">' + esc(e['时间'] || '') +
+                '</td><td>' + esc(e['动作'] || '') + '</td><td style="color:' + color +
+                ';font-weight:700">' + mark + '</td><td style="color:#555">' +
+                esc((e['说明'] || '').slice(0, 80)) + '</td></tr>';
+            }).join('');
+            var bud = r['预算状态'] || {}, th = r['阈值'] || {};
+            var html = '<div style="font-size:13px;line-height:1.6">' +
+              '<p>任务 <b>' + esc(t['id']) + '</b>　累计失败 <b>' + (bud['失败次数'] || 0) +
+              '</b> 次（阈值 ' + (th['最大失败次数'] || '?') + '）</p>' +
+              (rows ? ('<table style="width:100%;border-collapse:collapse;font-size:12px">' +
+                '<tr style="color:#888"><th style="text-align:left">时间</th><th style="text-align:left">命令</th>' +
+                '<th>结果</th><th style="text-align:left">说明</th></tr>' + rows + '</table>')
+               : '<p class="muted">暂无记录（还没调用过 /api/run，或任务刚建立）</p>') +
+              '</div>';
+            dlgAlert('执行轨迹 · ' + (t['投标人'] || t['项目'] || ''), html);
+          }).catch(function (e) { dlgAlert('执行轨迹', '查询失败：' + esc(e.message)); });
+      };
+      ops.appendChild(traceBtn);
       var tdStatus = el('td', { style: 'padding:6px;white-space:nowrap' });
       tdStatus.appendChild(stWrap);
       if (st === '处理中') {

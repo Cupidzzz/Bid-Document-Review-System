@@ -276,6 +276,11 @@ def queue_list():
                 _t['已处理分钟'] = _mins
                 _t['无进展'] = _mins >= max(15, WAKE_GRACE_MIN)
                 _t['疑似僵死'] = _mins >= STALE_MIN
+        # 循环失败预算（2026-12-01）：只标注、不处理，决定权在人
+        try:
+            _t['超预算'] = trace_log.over_budget(_t)
+        except Exception:
+            _t['超预算'] = ''
     # 项目守卫（2026-11-27）：未完成任务所属项目目录不在了 → 只标注「项目目录缺失」，不自动处理
     try:
         _orph = {o['id']: o['原因'] for o in project_guard.orphan_tasks(out)}
@@ -307,6 +312,18 @@ def rescue_once(do_wake=True):
         tid = t.get('id')
         st = t.get('状态')
         # 项目守卫（2026-11-27）：项目目录缺失的任务——只记一次日志提示，不重发唤醒、不处理
+        if t.get('超预算') and st in ('待处理', '处理中'):
+            _seen_b = False
+            try:
+                if os.path.isfile(RESCUE_LOG):
+                    with open(RESCUE_LOG, encoding='utf-8') as f:
+                        _seen_b = any(x.get('任务') == tid and x.get('类型') == '超预算'
+                                      for x in (json.load(f) or []))
+            except Exception:
+                pass
+            if not _seen_b:
+                rescue_log_add('超预算', tid, t.get('超预算') + '。只提示、未处理。')
+                acted.append({'动作': '记录超预算', '任务': tid, '说明': t.get('超预算')})
         if t.get('项目目录缺失') and st in ('待处理', '处理中'):
             _seen = False
             try:
@@ -1822,6 +1839,7 @@ GET_ROUTES = {
     '/api/download': '_get_download',
     '/api/method_doc': '_get_method_doc',
     '/api/scores': '_get_scores',
+    '/api/task_trace': '_get_task_trace',
 }
 
 
@@ -2232,6 +2250,18 @@ class H(http.server.BaseHTTPRequestHandler):
             pass
         return None
         return _GET_FALLTHROUGH
+
+    def _get_task_trace(self, p):
+        """GET /api/task_trace?id=<任务id>：该任务的执行轨迹 + 失败预算状态（2026-12-01）。"""
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        tid = (qs.get('id') or [''])[0].strip()
+        if not tid or not task_path(tid):
+            return self._err(400, '缺少或非法的 id 参数')
+        return self._send(200, {'ok': True, 'id': tid,
+                                '轨迹': trace_log.read_trace(tid),
+                                '预算状态': trace_log.budget_state(tid),
+                                '阈值': {'最大失败次数': trace_log.MAX_FAILS,
+                                        '最长处理分钟': trace_log.MAX_MINUTES}})
 
     def _get_method_doc(self, p):
         """P2-1 拆分（2026-11-27）：主体在 routes_get.get_method_doc。"""
@@ -3312,7 +3342,33 @@ class H(http.server.BaseHTTPRequestHandler):
         # 特殊命令（list/autoscore/check_rules/rescue_run/read_bid）仍在下方内联。
         _meth = RUN_COMMANDS.get(task)
         if _meth:
-            return getattr(self, _meth)(params)
+            # 轨迹 + 失败预算（2026-12-01）：临时接管 _send/_err 以记一条该任务的执行事件，
+            # 不改变任何命令的返回方式（它们各自仍调用 self._send / self._err）。
+            _tid1 = (params.get('id') or '').strip() if isinstance(params, dict) else ''
+            _orig_send, _orig_err = self._send, self._err
+            _outcome = {}
+
+            def _send1(code, body, ctype=None):
+                _outcome['code'], _outcome['body'] = code, body
+                return (_orig_send(code, body, ctype) if ctype is not None
+                        else _orig_send(code, body))
+
+            def _err1(code, msg):
+                _outcome['code'], _outcome['body'] = code, {'ok': False, 'error': msg}
+                return _orig_err(code, msg)
+            self._send, self._err = _send1, _err1
+            try:
+                result = getattr(self, _meth)(params)
+            finally:
+                self._send, self._err = _orig_send, _orig_err
+            try:
+                _body = _outcome.get('body')
+                _ok = bool(isinstance(_body, dict) and _body.get('ok'))
+                _err2 = '' if _ok else ((isinstance(_body, dict) and _body.get('error')) or '')
+                trace_log.record(_tid1, task, trace_log.classify(task, _ok, _err2), _err2)
+            except Exception:
+                pass
+            return result
 
 
         if task == 'list':
@@ -3395,6 +3451,9 @@ def _lan_ips():
 # P2-1 第 2 步（2026-11-25）：结项/结单逻辑在 archive.py；把 server 里的依赖名注入过去。
 import archive  # noqa: E402
 archive.bind(sys.modules[__name__])
+# 轨迹 + 失败预算（2026-12-01）：记每次 /api/run 调用、算累计失败/耗时预算。
+import trace_log  # noqa: E402
+trace_log.bind(sys.modules[__name__])
 # P2-1 第 4 步（2026-11-27）：复核核心命令在 review_cmds.py。
 import review_cmds  # noqa: E402
 review_cmds.bind(sys.modules[__name__])
