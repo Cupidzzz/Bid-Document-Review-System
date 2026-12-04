@@ -357,7 +357,7 @@ def rescue_once(do_wake=True):
                         '请立刻认领（claim）并复核，完成后写入 项目\\%s\\复核报告\\。'
                         % (t.get('项目') or '', tid, t.get('投标人') or '',
                            t.get('已等待分钟'), tries + 1, tid, t.get('项目') or ''),
-                        t.get('项目') or '')
+                        t.get('项目') or '', t.get('判分后端'))
                 except Exception as e:
                     winfo = '唤醒异常：%r' % e
             task_patch(tid, 唤醒次数=tries + 1,
@@ -908,9 +908,10 @@ def _wake_hermes(text, profile=None, timeout=1800):
     return False, 'Hermes 唤醒失败（退出码 %s）：%s' % (proc.returncode, (_err or '')[:200])
 
 
-def _dispatch_wake(text, project):
-    """按 AGENT_BACKEND 分发唤醒：dsh（默认，现有）| hermes。返回 (ok, info)。"""
-    backend = os.environ.get('AGENT_BACKEND', 'dsh').strip().lower()
+def _dispatch_wake(text, project, backend=None):
+    """按判分后端分发唤醒：dsh（默认，现有）| hermes。返回 (ok, info)。
+    backend 优先级：显式传入 > AGENT_BACKEND 环境变量 > dsh。"""
+    backend = (backend or os.environ.get('AGENT_BACKEND') or 'dsh').strip().lower()
     if backend == 'hermes':
         return _wake_hermes(text)
     import wake as wake_mod
@@ -2571,6 +2572,7 @@ class H(http.server.BaseHTTPRequestHandler):
                         '扫描页目录': _vols[0][3],
                         '提交时间': now(), '状态': '待处理',
                         '预处理': steps, '说明': req.get('说明') or '',
+                        '判分后端': (req.get('判分后端') or os.environ.get('AGENT_BACKEND') or 'dsh').strip().lower(),
                         '结果文件': None, '错误': None}
                 project_guard.stamp_task(task, project_dir_for(pname))   # 项目守卫：记项目ID
                 atomic_write_json(task_path(tid), task)
@@ -2601,7 +2603,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     wait_s = 0.0
                 waited = wait_prewarm(tids, wait_s) if wait_s > 0 else 0.0
                 try:
-                    _backend = os.environ.get('AGENT_BACKEND', 'dsh').strip().lower()
+                    _backend = (req.get('判分后端') or os.environ.get('AGENT_BACKEND') or 'dsh').strip().lower()
                     # ③ 自动建会话（仅 DSH 后端；Hermes 等后端无 DSH 会话概念）
                     auto_info = ''
                     if _backend == 'dsh':
@@ -2635,7 +2637,7 @@ class H(http.server.BaseHTTPRequestHandler):
                         '请立即读取 work/queue 下状态为「待处理」的任务并逐项复核，'
                         '结果写入 项目\\%s\\复核报告\\。'
                         % (pname, names, auto_info or '使用默认会话',
-                           pre_txt, pname), pname)
+                           pre_txt, pname), pname, _backend)
                 except Exception as e:
                     traceback.print_exc()
                     winfo = '唤醒调用异常：%r' % e
@@ -2757,7 +2759,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 '{"任务":"stopcheck","参数":{"id":"%s"}}，返回 "已停止": true 就停手。'
                 '请读取该任务并复核，结果写入 项目\\%s\\复核报告\\。'
                 % (t.get('项目') or '', tid, t.get('投标人') or '', tid,
-                   t.get('项目') or ''), t.get('项目') or '')
+                   t.get('项目') or ''), t.get('项目') or '', t.get('判分后端'))
         except Exception as e:
             traceback.print_exc()
             return self._err(500, '唤醒调用异常：%r' % e)
@@ -2856,7 +2858,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     '项目\\%s\\复核报告\\。'
                     % (t.get('项目') or '', tid, t.get('投标人') or '', tid,
                        (_fp_txt or '取不到'), t.get('项目') or ''),
-                    t.get('项目') or '')
+                    t.get('项目') or '', t.get('判分后端'))
             except Exception as e:
                 traceback.print_exc()
                 winfo = '唤醒调用异常：%r' % e
@@ -2919,7 +2921,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     '请从上次中断处继续复核（已 OCR 的页有缓存，不必重跑），'
                     '完成后把结果写入 项目\\%s\\复核报告\\。'
                     % (t.get('项目') or '', t.get('投标人') or '', tid, tid,
-                       t.get('项目') or ''), t.get('项目') or '')
+                       t.get('项目') or ''), t.get('项目') or '', t.get('判分后端'))
             except Exception as e:
                 traceback.print_exc()
                 winfo = '唤醒调用异常：%r' % e

@@ -234,6 +234,14 @@ color:var(--c-info);font-size:13px;margin-bottom:12px}
               style="width:300px;padding:6px 9px;border:1px solid var(--c-line2);border-radius:6px;text-overflow:ellipsis">
         <option value="">选择要复核的单位</option>
       </select>
+      <select id="backendSel" title="选择判分执行后端（DSH 自动唤醒 / Hermes CLI 单次查询）；默认跟随服务端配置"
+              style="width:170px;padding:6px 9px;border:1px solid var(--c-line2);border-radius:6px">
+        <option value="">判分后端：跟随服务端</option>
+        <option value="dsh">判分：DSH</option>
+        <option value="hermes">判分：Hermes</option>
+        <option value="quick" disabled>Quick（待接入）</option>
+        <option value="llm" disabled>直连LLM（待接入）</option>
+      </select>
       <button class="primary" id="btnStartReview">开始复核</button>
       <button id="btnSelfCheck">自检</button>
       <button id="btnReloadScores">刷新结果</button>
@@ -2627,7 +2635,8 @@ async function submitOne(unit, isRedo, btn) {
   fetch('/api/request', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ 项目: p.名称, 投标单位: unit,
-                           重新复核: !!isRedo })
+                           重新复核: !!isRedo,
+                           判分后端: (document.getElementById('backendSel') || {}).value || undefined })
   }).then(function (r) { return r.json(); }).then(function (r) {
     if (!r.ok) {
       m.style.color = 'var(--c-err)'; m.textContent = '提交失败：' + r.error;
