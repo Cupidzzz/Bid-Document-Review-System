@@ -2509,26 +2509,22 @@ function loadQueue() {
         fetch('/api/task_trace?id=' + encodeURIComponent(t['id']))
           .then(function (r) { return r.json(); })
           .then(function (r) {
-            if (!r.ok) { dlgAlert('执行轨迹', esc(r.error || '查询失败')); return; }
-            var rows = (r['轨迹'] || []).map(function (e) {
-              var color = e['结果'] === true ? '#1e7e34' : (e['结果'] === false ? '#c0392b' : '#8a5b00');
-              var mark = e['结果'] === true ? '✓' : (e['结果'] === false ? '✗' : '·');
-              return '<tr><td style="white-space:nowrap;color:#888">' + esc(e['时间'] || '') +
-                '</td><td>' + esc(e['动作'] || '') + '</td><td style="color:' + color +
-                ';font-weight:700">' + mark + '</td><td style="color:#555">' +
-                esc((e['说明'] || '').slice(0, 80)) + '</td></tr>';
-            }).join('');
+            if (!r.ok) { dlgAlert('执行轨迹', r.error || '查询失败'); return; }
+            // 2026-12-01：dlgShow 把 html 参数当纯文本渲染（P1-3，防注入），不解析标签，
+            // 所以这里直接拼纯文本，不能传 <table>/<pre> 这类标记——那样会把标签原样显示出来。
             var bud = r['预算状态'] || {}, th = r['阈值'] || {};
-            var html = '<div style="font-size:13px;line-height:1.6">' +
-              '<p>任务 <b>' + esc(t['id']) + '</b>　累计失败 <b>' + (bud['失败次数'] || 0) +
-              '</b> 次（阈值 ' + (th['最大失败次数'] || '?') + '）</p>' +
-              (rows ? ('<table style="width:100%;border-collapse:collapse;font-size:12px">' +
-                '<tr style="color:#888"><th style="text-align:left">时间</th><th style="text-align:left">命令</th>' +
-                '<th>结果</th><th style="text-align:left">说明</th></tr>' + rows + '</table>')
-               : '<p class="muted">暂无记录（还没调用过 /api/run，或任务刚建立）</p>') +
-              '</div>';
-            dlgAlert('执行轨迹 · ' + (t['投标人'] || t['项目'] || ''), html);
-          }).catch(function (e) { dlgAlert('执行轨迹', '查询失败：' + esc(e.message)); });
+            var lines = (r['轨迹'] || []).map(function (e) {
+              var mark = e['结果'] === true ? '[成功]' : (e['结果'] === false ? '[失败]' : '[—]');
+              var line = (e['时间'] || '') + '  ' + mark + '  ' + (e['动作'] || '');
+              if (e['说明']) line += '  ' + e['说明'].slice(0, 80);
+              return line;
+            });
+            var text = '任务 ' + t['id'] + '　累计失败 ' + (bud['失败次数'] || 0) +
+              ' 次（阈值 ' + (th['最大失败次数'] || '?') + ' 次）\n\n' +
+              (lines.length ? lines.join('\n')
+               : '暂无记录（还没调用过 /api/run，或任务刚建立）');
+            dlgAlert('执行轨迹 · ' + (t['投标人'] || t['项目'] || ''), text);
+          }).catch(function (e) { dlgAlert('执行轨迹', '查询失败：' + e.message); });
       };
       ops.appendChild(traceBtn);
       var tdStatus = el('td', { style: 'padding:6px;white-space:nowrap' });
