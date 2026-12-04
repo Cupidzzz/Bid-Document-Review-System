@@ -843,6 +843,8 @@ def auth_ok(ip):
 
 API_TOKEN = ''   # 访问口令：main() 启动时生成随机值；前端调 /api/* 需带 X-API-Token
 _TASK_LOCK = threading.Lock()
+_HERMES_CUR_PROC = None   # 当前正在跑的 Hermes 判分进程（Popen）；前端停止时 kill，实现立即停止
+_HERMES_PROC_LOCK = threading.Lock()
 
 
 class BadRequest(ValueError):
@@ -864,21 +866,46 @@ def _rel(fp):
         return os.path.basename(fp or '')
 
 
+def _clear_hermes_proc(proc):
+    """清掉已结束的 Hermes 进程引用（只在它仍是当前进程时）。"""
+    global _HERMES_CUR_PROC
+    with _HERMES_PROC_LOCK:
+        if _HERMES_CUR_PROC is proc:
+            _HERMES_CUR_PROC = None
+
+
 def _wake_hermes(text, profile=None, timeout=1800):
-    """用 Hermes 的 -z 单次查询模式程序化唤醒判分（subprocess 调 CLI）。
-    返回 (ok, info)。HERMES_PROFILE 环境变量指定 profile，默认 default。"""
+    """用 Hermes 的单次查询模式程序化唤醒判分（subprocess 调 CLI）。
+    返回 (ok, info)。HERMES_PROFILE 环境变量指定 profile，默认 default。
+    chat --source desktop：会话用 desktop/gui source 创建，在 Hermes desktop 窗口可见
+    （否则 -z 顶层默认 oneshot source，会话 hidden，desktop 看不到）。
+    注意 --source 是 chat 子命令参数，故走 `chat -q` 而非顶层 `-z`。
+    用 Popen 并记录到 _HERMES_CUR_PROC，前端「停止」时 kill 它实现立即停止。"""
     import subprocess
+    global _HERMES_CUR_PROC
     profile = profile or os.environ.get('HERMES_PROFILE', 'default').strip()
-    cmd = ['hermes', '--profile', profile, '-z', text]
+    cmd = ['hermes', '--profile', profile, 'chat', '--source', 'desktop', '-q', text]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            encoding='utf-8', errors='replace')
+    with _HERMES_PROC_LOCK:
+        _HERMES_CUR_PROC = proc
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        _out, _err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.communicate()
+        except Exception:
+            pass
+        _clear_hermes_proc(proc)
         return False, 'Hermes 唤醒超时（%d 秒）' % timeout
     except Exception as e:
+        _clear_hermes_proc(proc)
         return False, 'Hermes 唤醒异常：%r' % e
-    if r.returncode == 0:
+    _clear_hermes_proc(proc)
+    if proc.returncode == 0:
         return True, 'Hermes 已唤醒（profile=%s）' % profile
-    return False, 'Hermes 唤醒失败（退出码 %s）：%s' % (r.returncode, (r.stderr or '')[:200])
+    return False, 'Hermes 唤醒失败（退出码 %s）：%s' % (proc.returncode, (_err or '')[:200])
 
 
 def _dispatch_wake(text, project):
@@ -2675,8 +2702,19 @@ class H(http.server.BaseHTTPRequestHandler):
             t['停止原因'] = reason
             if atomic_write_json(fp, t):
                 stopped.append(t.get('id'))
+        # Hermes 后端：kill 当前 Hermes 判分进程，实现「点停止立即停」（单次查询中途不查 stopcheck）
+        _killed = False
+        with _HERMES_PROC_LOCK:
+            _p = _HERMES_CUR_PROC
+        if _p is not None and _p.poll() is None:
+            try:
+                _p.kill()
+                _killed = True
+            except Exception:
+                pass
         return self._send(200, {'ok': True, '已停止': stopped,
                                 '数量': len(stopped),
+                                '已终止进程': _killed,
                                 '说明': '任务状态已置为「已停止」，agent 不会继续处理；'
                                         '任务记录与已产生的复核结果均保留'})
 

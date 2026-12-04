@@ -41,6 +41,11 @@ if not defined OCR_ENGINE set "OCR_ENGINE=openvino"
 rem Server output stays UTF-8 regardless of console code page
 rem Force Python output to UTF-8 to avoid log mojibake across code pages.
 if not defined PYTHONIOENCODING set "PYTHONIOENCODING=utf-8"
+rem ==== agent backend (edit here; do NOT set only in cmd, lost on restart) ====
+rem AGENT_BACKEND: dsh (default) or hermes (Hermes CLI -z oneshot)
+rem HERMES_PROFILE: Hermes backend profile, e.g. mr-d
+if not defined AGENT_BACKEND set "AGENT_BACKEND=hermes"
+if not defined HERMES_PROFILE set "HERMES_PROFILE=mr-d"
 set "PY=python"
 rem python must be on PATH (public version)
 
