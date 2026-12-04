@@ -349,7 +349,7 @@ def rescue_once(do_wake=True):
             woke, winfo = False, ''
             if do_wake:
                 try:
-                    woke, winfo = _dispatch_wake(
+                    woke, winfo, _sid = _dispatch_wake(
                         '【自动唤醒·兜底重发】项目「%s」的任务 %s（%s）已等待 %s 分钟'
                         '仍无人接手（第 %d 次唤醒）。'
                         '【第一步必做】调接口 POST /api/run '
@@ -357,7 +357,10 @@ def rescue_once(do_wake=True):
                         '请立刻认领（claim）并复核，完成后写入 项目\\%s\\复核报告\\。'
                         % (t.get('项目') or '', tid, t.get('投标人') or '',
                            t.get('已等待分钟'), tries + 1, tid, t.get('项目') or ''),
-                        t.get('项目') or '', t.get('判分后端'))
+                        t.get('项目') or '', t.get('判分后端'),
+                        t.get('hermes_session'))
+                    if _sid and _sid != t.get('hermes_session'):
+                        task_patch(tid, hermes_session=_sid)
                 except Exception as e:
                     winfo = '唤醒异常：%r' % e
             task_patch(tid, 唤醒次数=tries + 1,
@@ -874,23 +877,16 @@ def _clear_hermes_proc(proc):
             _HERMES_CUR_PROC = None
 
 
-def _wake_hermes(text, profile=None, timeout=1800):
-    """用 Hermes 的单次查询模式程序化唤醒判分（subprocess 调 CLI）。
-    返回 (ok, info)。HERMES_PROFILE 环境变量指定 profile，默认 default。
-    chat --source desktop：会话用 desktop/gui source 创建，在 Hermes desktop 窗口可见
-    （否则 -z 顶层默认 oneshot source，会话 hidden，desktop 看不到）。
-    注意 --source 是 chat 子命令参数，故走 `chat -q` 而非顶层 `-z`。
-    用 Popen 并记录到 _HERMES_CUR_PROC，前端「停止」时 kill 它实现立即停止。"""
+def _hermes_run(cmd, timeout):
+    """跑一次 hermes 命令，返回 (returncode, stdout, stderr)。记录到 _HERMES_CUR_PROC 供停止 kill。"""
     import subprocess
     global _HERMES_CUR_PROC
-    profile = profile or os.environ.get('HERMES_PROFILE', 'default').strip()
-    cmd = ['hermes', '--profile', profile, 'chat', '--source', 'desktop', '-q', text]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             encoding='utf-8', errors='replace')
     with _HERMES_PROC_LOCK:
         _HERMES_CUR_PROC = proc
     try:
-        _out, _err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         proc.kill()
         try:
@@ -898,24 +894,67 @@ def _wake_hermes(text, profile=None, timeout=1800):
         except Exception:
             pass
         _clear_hermes_proc(proc)
-        return False, 'Hermes 唤醒超时（%d 秒）' % timeout
-    except Exception as e:
+        raise
+    except Exception:
         _clear_hermes_proc(proc)
-        return False, 'Hermes 唤醒异常：%r' % e
+        raise
     _clear_hermes_proc(proc)
-    if proc.returncode == 0:
-        return True, 'Hermes 已唤醒（profile=%s）' % profile
-    return False, 'Hermes 唤醒失败（退出码 %s）：%s' % (proc.returncode, (_err or '')[:200])
+    return proc.returncode, out or '', err or ''
 
 
-def _dispatch_wake(text, project, backend=None):
-    """按判分后端分发唤醒：dsh（默认，现有）| hermes。返回 (ok, info)。
-    backend 优先级：显式传入 > AGENT_BACKEND 环境变量 > dsh。"""
+def _parse_hermes_session(out):
+    """从 Hermes stdout 解析会话 id（形如 local-<64hex>）。"""
+    import re
+    m = re.search(r'local-[0-9a-f]{64}', out or '')
+    return m.group(0) if m else None
+
+
+def _wake_hermes(text, profile=None, timeout=1800, resume=None):
+    """用 Hermes 的单次查询模式程序化唤醒判分（subprocess 调 CLI）。
+    返回 (ok, info, session_id)。HERMES_PROFILE 环境变量指定 profile，默认 default。
+    chat --source desktop：会话用 desktop/gui source 创建，在 Hermes desktop 窗口可见
+    （否则 -z 顶层默认 oneshot source，会话 hidden，desktop 看不到）。
+    注意 --source 是 chat 子命令参数，故走 `chat -q` 而非顶层 `-z`。
+    resume：传入会话 id 则 --resume 续跑（省成本）；resume 会话被删（not_found）时自动降级从头判。
+    用 Popen 并记录到 _HERMES_CUR_PROC，前端「停止」时 kill 它实现立即停止。"""
+    import subprocess
+    profile = profile or os.environ.get('HERMES_PROFILE', 'default').strip()
+
+    def _cmd(resume_id):
+        c = ['hermes', '--profile', profile, 'chat', '--source', 'desktop']
+        if resume_id:
+            c += ['--resume', resume_id]
+        c += ['-q', text]
+        return c
+
+    try:
+        rc, out, err = _hermes_run(_cmd(resume), timeout)
+    except subprocess.TimeoutExpired:
+        return False, 'Hermes 唤醒超时（%d 秒）' % timeout, None
+    except Exception as e:
+        return False, 'Hermes 唤醒异常：%r' % e, None
+    # resume 失败（会话被删）→ 降级：不带 resume 从头判
+    if resume and rc != 0 and ('not_found' in err or 'No session found' in err
+                               or 'No session found' in out):
+        try:
+            rc, out, err = _hermes_run(_cmd(None), timeout)
+        except Exception as e:
+            return False, 'Hermes 降级重跑异常：%r' % e, None
+    sid = _parse_hermes_session(out)
+    if rc == 0:
+        return True, 'Hermes 已唤醒（profile=%s%s）' % (profile, '，续跑' if resume else ''), sid
+    return False, 'Hermes 唤醒失败（退出码 %s）：%s' % (rc, (err or '')[:200]), sid
+
+
+def _dispatch_wake(text, project, backend=None, resume=None):
+    """按判分后端分发唤醒：dsh（默认，现有）| hermes。返回 (ok, info, session_id)。
+    backend 优先级：显式传入 > AGENT_BACKEND 环境变量 > dsh。
+    resume：Hermes 会话 id，传入则续跑。"""
     backend = (backend or os.environ.get('AGENT_BACKEND') or 'dsh').strip().lower()
     if backend == 'hermes':
-        return _wake_hermes(text)
+        return _wake_hermes(text, resume=resume)
     import wake as wake_mod
-    return wake_mod.wake(text, project=project)
+    return wake_mod.wake(text, project=project) + (None,)
 
 
 # H-1：任务 ID 白名单。服务端生成的 ID 形如
@@ -2623,7 +2662,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     pre_txt = prewarm_summary(tids)
                     if waited:
                         pre_txt = '（已等预热 %.0f 秒）%s' % (waited, pre_txt)
-                    woke, winfo = _dispatch_wake(
+                    woke, winfo, _sid = _dispatch_wake(
                         '【自动唤醒·前端提交】项目「%s」新增复核任务：%s。'
                         '【会话】%s'
                         '【预热】%s'
@@ -2641,6 +2680,12 @@ class H(http.server.BaseHTTPRequestHandler):
                 except Exception as e:
                     traceback.print_exc()
                     winfo = '唤醒调用异常：%r' % e
+                try:
+                    if _sid:
+                        for _c in created:
+                            task_patch(_c['id'], hermes_session=_sid)
+                except Exception:
+                    pass
                 submit_set(bid, 已唤醒=woke, 唤醒说明=winfo, 预热等待秒=waited,
                            会话=(auto_info or ''))
         except Exception as e:
@@ -2752,14 +2797,15 @@ class H(http.server.BaseHTTPRequestHandler):
                                   '② 点「重置」，让任务回到待处理后再试。'
                              % _tries)
         try:
-            woke, winfo = _dispatch_wake(
+            woke, winfo, _sid = _dispatch_wake(
                 '【重新唤醒】项目「%s」的任务 %s（%s）一直在待处理，'
                 '可能上次唤醒没送到。'
                 '【第一步必做】调接口 POST /api/run '
                 '{"任务":"stopcheck","参数":{"id":"%s"}}，返回 "已停止": true 就停手。'
                 '请读取该任务并复核，结果写入 项目\\%s\\复核报告\\。'
                 % (t.get('项目') or '', tid, t.get('投标人') or '', tid,
-                   t.get('项目') or ''), t.get('项目') or '', t.get('判分后端'))
+                   t.get('项目') or ''), t.get('项目') or '', t.get('判分后端'),
+                t.get('hermes_session'))
         except Exception as e:
             traceback.print_exc()
             return self._err(500, '唤醒调用异常：%r' % e)
@@ -2768,6 +2814,8 @@ class H(http.server.BaseHTTPRequestHandler):
         t['唤醒次数'] = int(t.get('唤醒次数') or 0) + 1
         if woke:
             t['唤醒时间'] = now()
+        if _sid:
+            t['hermes_session'] = _sid
         try:
             with open(fp, 'w', encoding='utf-8') as fh:
                 json.dump(t, fh, ensure_ascii=False, indent=1)
@@ -2848,7 +2896,7 @@ class H(http.server.BaseHTTPRequestHandler):
                                             for k, v in _fp.items())
                 except Exception:
                     pass
-                woke, winfo = _dispatch_wake(
+                woke, winfo, _sid = _dispatch_wake(
                     '【自动唤醒·重置后继续】项目「%s」的任务 %s（%s）已由用户重置为待处理。'
                     '【第一步必做】调接口 POST /api/run '
                     '{"任务":"stopcheck","参数":{"id":"%s"}}，返回 "已停止": true 就停手。'
@@ -2858,7 +2906,8 @@ class H(http.server.BaseHTTPRequestHandler):
                     '项目\\%s\\复核报告\\。'
                     % (t.get('项目') or '', tid, t.get('投标人') or '', tid,
                        (_fp_txt or '取不到'), t.get('项目') or ''),
-                    t.get('项目') or '', t.get('判分后端'))
+                    t.get('项目') or '', t.get('判分后端'),
+                    t.get('hermes_session'))
             except Exception as e:
                 traceback.print_exc()
                 winfo = '唤醒调用异常：%r' % e
@@ -2866,6 +2915,8 @@ class H(http.server.BaseHTTPRequestHandler):
             _p = {'唤醒次数': int(t.get('唤醒次数') or 0) + (1 if woke else 0)}
             if woke:
                 _p['唤醒时间'] = now()
+            if _sid:
+                _p['hermes_session'] = _sid
             task_patch(tid, **_p)
         except Exception:
             pass
@@ -2914,17 +2965,23 @@ class H(http.server.BaseHTTPRequestHandler):
         woke, winfo = False, None
         if params.get('唤醒', True):
             try:
-                woke, winfo = _dispatch_wake(
+                woke, winfo, _sid = _dispatch_wake(
                     '【自动唤醒·继续任务】项目「%s」的复核任务已由用户恢复：%s（任务 %s）。'
                     '【第一步必做】调接口 POST /api/run '
                     '{"任务":"stopcheck","参数":{"id":"%s"}}，返回 "已停止": true 就停手。'
                     '请从上次中断处继续复核（已 OCR 的页有缓存，不必重跑），'
                     '完成后把结果写入 项目\\%s\\复核报告\\。'
                     % (t.get('项目') or '', t.get('投标人') or '', tid, tid,
-                       t.get('项目') or ''), t.get('项目') or '', t.get('判分后端'))
+                       t.get('项目') or ''), t.get('项目') or '', t.get('判分后端'),
+                    t.get('hermes_session'))
             except Exception as e:
                 traceback.print_exc()
                 winfo = '唤醒调用异常：%r' % e
+            try:
+                if _sid:
+                    task_patch(tid, hermes_session=_sid)
+            except Exception:
+                pass
 
         return self._send(200, {'ok': True, 'id': tid, '状态': '待处理',
                                 '恢复次数': t['恢复次数'], '已唤醒': woke,

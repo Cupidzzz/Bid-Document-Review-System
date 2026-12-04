@@ -42,10 +42,12 @@ rem Server output stays UTF-8 regardless of console code page
 rem Force Python output to UTF-8 to avoid log mojibake across code pages.
 if not defined PYTHONIOENCODING set "PYTHONIOENCODING=utf-8"
 rem ==== agent backend (edit here; do NOT set only in cmd, lost on restart) ====
-rem AGENT_BACKEND: dsh (default) or hermes (Hermes CLI -z oneshot)
-rem HERMES_PROFILE: Hermes backend profile, e.g. mr-d
-if not defined AGENT_BACKEND set "AGENT_BACKEND=hermes"
+rem AGENT_BACKEND: dsh (default, unchanged) or hermes (Hermes CLI -z oneshot)
+rem HERMES_PROFILE: Hermes backend profile, e.g. mr-d (only used when backend=hermes)
+rem DSH_WEB_URL: DSH backend port. DSH port changes on restart -- check the DSH Web GUI URL and update here.
+if not defined AGENT_BACKEND set "AGENT_BACKEND=dsh"
 if not defined HERMES_PROFILE set "HERMES_PROFILE=mr-d"
+if not defined DSH_WEB_URL set "DSH_WEB_URL=http://127.0.0.1:62663"
 set "PY=python"
 rem python must be on PATH (public version)
 
